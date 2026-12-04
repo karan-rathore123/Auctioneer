@@ -1,0 +1,14 @@
+{
+    "name": "api",
+    "private": true,
+    "scripts": {
+      "build": "go build -o bin/ ./cmd/server",
+      "dev": "go run ./cmd/server",
+      "lint": "go vet ./...",
+      "test": "node ./scripts/run.mjs test",
+      "race": "go test -race ./...",
+      "bench": "node ./scripts/run.mjs bench",
+      "load": "go run ./bench/loadtest",
+      "test:all": "node ./scripts/run.mjs"
+    }
+  }

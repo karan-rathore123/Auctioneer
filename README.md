@@ -1,4 +1,4 @@
-# Auctioneer
+# Auctioneer 
 
 Go auction engine backed by Redis. Each bid is applied in one Lua script, so the price, the winner, and the idempotency record commit together. The script keys that record on `bid_id`: sending the same id again returns the cached result with `duplicate=true` and does not move the price. Accepted bids are appended to a Redis stream. A dispatcher reads the stream and fans each acceptance out to WebSocket clients subscribed to that auction.
 

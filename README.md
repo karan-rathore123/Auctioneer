@@ -4,8 +4,6 @@ Go auction engine backed by Redis. Each bid is applied in one Lua script, so the
 
 A circuit breaker sits in front of Redis. After repeated failures it opens, and `PlaceBid` fails fast with an unavailable status instead of queueing writers against a down server. WebSocket connections stay up. Clients dropped because their send queue is full are counted on `auction_ws_dropped_clients_total`.
 
-`REDIS_ADDRS` accepts a comma-separated list. Auctions are spread across those servers with a CRC32 of the auction id. One address is the usual setup.
-
 The inspection dashboard runs the Go suite and turns the JSON output into a report: what each check proved, what failed, and what was skipped.
 
 ## Requirements
@@ -13,7 +11,6 @@ The inspection dashboard runs the Go suite and turns the JSON output into a repo
 - Go 1.25 or newer
 - Node.js 18 or newer, and pnpm 9
 - Docker, or a Redis server already listening on `127.0.0.1:6379`
-- A C compiler on `PATH` (`gcc`) for `pnpm --filter api race`. On Windows that is 64-bit MinGW GCC, and the race detector runs on `windows/amd64` only.
 
 Docker is how Redis is provided when the machine has no `redis-server`, including Windows. The commands below are the same in PowerShell, Command Prompt, and a Unix shell.
 

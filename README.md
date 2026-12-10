@@ -96,6 +96,131 @@ pnpm --filter api test:all
 
 `pnpm --filter api race` runs `go test -race`. It needs cgo, so `gcc` must be on `PATH`. On Windows that is `windows/amd64` with 64-bit MinGW GCC.
 
+## Step-by-step guide: load test and dashboard (Windows)
+
+A walkthrough for running the 1,000,000-bid load test and the inspection dashboard on Windows, in PowerShell. It assumes Go, Node.js, pnpm and Docker Desktop are installed and `pnpm install` has been run once.
+
+The API and the load generator run inside Docker, on the same network as Redis. On Windows, Docker runs Redis in a virtual machine, and traffic from Windows programs to `127.0.0.1:6379` goes through Docker Desktop's port forwarder. Under 512 concurrent workers that forwarder becomes the bottleneck, and you see `i/o timeout`, `DeadlineExceeded` and an open breaker. Keeping the API next to Redis inside Docker avoids it.
+
+> If `go test` fails with *"An Application Control policy has blocked this file"*, Windows Smart App Control is blocking freshly compiled test programs. Either run the Go commands in Docker (as in Part 3), or turn Smart App Control off in Windows Security, App & browser control. Turning it off lowers your PC's protection and may not be reversible without resetting Windows.
+
+### Before you start
+
+Open **Docker Desktop** and wait until it shows **Engine running**.
+
+### Part 1: Setup
+
+Go to the folder where you cloned the repo. Every command below runs from here.
+
+```powershell
+cd path\to\auctioneer
+```
+
+Start Redis in the background.
+
+```powershell
+docker compose up -d
+```
+
+Check that it is running. You should see `auctioneer-redis` in the list.
+
+```powershell
+docker ps
+```
+
+### Part 2: Unit tests
+
+Run the Go test suite: validation, circuit breaker, WebSocket hub, gRPC status codes, config parsing. Every package should print `ok`.
+
+```powershell
+pnpm --filter api test
+```
+
+Run the dashboard test, which checks that `go test -json` output becomes the right report.
+
+```powershell
+pnpm --filter dashboard test
+```
+
+### Part 3: Load test (1,000,000 bids, 512 workers)
+
+Start the API inside Docker, on the same network as Redis. `-d` runs it in the background, and `-p` publishes ports 8080 (HTTP) and 8081 (gRPC) to Windows.
+
+```powershell
+docker run -d --name auctioneer-api --network auctioneer_default -e REDIS_ADDRS=redis:6379 -p 8080:8080 -p 8081:8081 -v "${PWD}\apps\api:/src" -v auctioneer-gomod:/go/pkg/mod -w /src golang:1.25 go run ./cmd/server
+```
+
+> `auctioneer_default` is the network Docker Compose creates, named after the repo folder. If you cloned into a folder with another name, run `docker network ls` and use the name ending in `_default`. If Docker says *"name already in use"*, the container from an earlier run still exists. Start it with `docker start auctioneer-api`.
+
+Read the server logs. Wait until `starting HTTP server` appears. The first run downloads Go modules and compiles, so it takes longer.
+
+```powershell
+docker logs auctioneer-api
+```
+
+Ask the server whether it is ready. It answers `{"status":"ready"}` once it is up and can reach Redis. `Empty reply from server` means it is still starting.
+
+```powershell
+curl.exe http://localhost:8080/readyz
+```
+
+Send 1,000,000 bids from 512 workers to one auction. The last line reports `ok=`, `err=`, the elapsed time, and `throughput=... req/s`. The load generator runs inside Docker too, so it reaches the API directly.
+
+```powershell
+docker run --rm --network auctioneer_default -v "${PWD}\apps\api:/src" -v auctioneer-gomod:/go/pkg/mod -w /src golang:1.25 go run ./bench/loadtest -grpc_addr auctioneer-api:8081
+```
+
+Count accepted and rejected bids. Most bids are rejected as `bid_too_low`: 512 workers race on one auction, and only a bid above the current price wins. `ok` in the load test counts every bid that got an answer, accepted or rejected.
+
+```powershell
+curl.exe -s http://localhost:8080/metrics | Select-String "auction_bid_requests_total"
+```
+
+Read the latency histogram. Each line is the number of bids that finished within that many seconds.
+
+```powershell
+curl.exe -s http://localhost:8080/metrics | Select-String "auction_bid_latency_seconds_bucket"
+```
+
+Throughput depends on the machine. On Windows with Docker, the API, Redis and the load generator share the CPU inside one virtual machine, so expect lower numbers than on Linux. Close other heavy programs before running it. Each load test calls `CreateAuction` first, which resets the test auction, so every run starts fresh.
+
+### Part 4: Dashboard
+
+Start only the dashboard. `pnpm dev` would also start a second API on port 8080, which clashes with the container. Keep this window open.
+
+```powershell
+pnpm --filter dashboard dev
+```
+
+Open `http://localhost:3000`:
+
+1. The header shows **Process up** and **Redis ready** when the API container is running.
+2. **Run Engine Tests** runs `go test -json` and shows results live, grouped by package, with a plain-language title for each check.
+3. Tick **Include Live Redis** and run again. The live Redis checks now run instead of being skipped.
+4. Filter to **Failed**, **Skipped** or **Passed**. The filter is kept in the URL. **Print Report** gives a printable page.
+
+> Let a run finish before you stop the dashboard. If it stops mid-run, the saved report keeps the status `running`, and after a restart the button stays on **Running...**. Stop the dashboard, delete the saved report, and start it again:
+>
+> ```powershell
+> Remove-Item "$env:TEMP\auctioneer-last-report.json"
+> ```
+
+### Part 5: Shut down
+
+Stop the dashboard with **Ctrl + C** in its window.
+
+Stop and remove the API container.
+
+```powershell
+docker rm -f auctioneer-api
+```
+
+Stop Redis. Its data is kept for the next `docker compose up -d`.
+
+```powershell
+docker compose stop
+```
+
 ## Config
 
 | Variable | Default |
